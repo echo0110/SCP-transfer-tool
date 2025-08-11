@@ -1,0 +1,5 @@
+# Python依赖包
+# 基础GUI使用tkinter（Python内置，无需安装）
+
+# 如果需要打包成exe，安装以下包：
+pyinstaller>=5.0
