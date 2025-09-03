@@ -89,21 +89,29 @@ class CarFileTransfer:
                                       command=lambda: password_entry.config(show="" if self.show_password.get() else "*"))
         show_pwd_btn.grid(row=0, column=1, padx=(10, 0))
         
+        # 自动运行update.sh脚本的选项
+        self.auto_run_update = tk.BooleanVar(value=True)  # 默认启用
+        auto_run_frame = ttk.Frame(main_frame)
+        auto_run_frame.grid(row=4, column=1, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        
+        ttk.Checkbutton(auto_run_frame, text="传输完成后自动运行 update.sh 脚本", 
+                       variable=self.auto_run_update).grid(row=0, column=0, sticky=tk.W)
+        
         # 传输按钮
         self.transfer_btn = ttk.Button(main_frame, text="开始传输", command=self.start_transfer)
-        self.transfer_btn.grid(row=4, column=1, pady=20)
+        self.transfer_btn.grid(row=5, column=1, pady=20)
         
         # 进度条
-        ttk.Label(main_frame, text="传输进度:").grid(row=5, column=0, sticky=tk.W, pady=5)
+        ttk.Label(main_frame, text="传输进度:").grid(row=6, column=0, sticky=tk.W, pady=5)
         self.progress = ttk.Progressbar(main_frame, mode='indeterminate')
-        self.progress.grid(row=5, column=1, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        self.progress.grid(row=6, column=1, columnspan=2, sticky=(tk.W, tk.E), pady=5)
         
         # 状态显示区域
-        ttk.Label(main_frame, text="状态信息:").grid(row=6, column=0, sticky=(tk.W, tk.N), pady=5)
+        ttk.Label(main_frame, text="状态信息:").grid(row=7, column=0, sticky=(tk.W, tk.N), pady=5)
         
         # 创建文本框和滚动条
         text_frame = ttk.Frame(main_frame)
-        text_frame.grid(row=6, column=1, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=5)
+        text_frame.grid(row=7, column=1, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=5)
         text_frame.columnconfigure(0, weight=1)
         text_frame.rowconfigure(0, weight=1)
         
@@ -115,7 +123,7 @@ class CarFileTransfer:
         scrollbar.grid(row=0, column=1, sticky=(tk.N, tk.S))
         
         # 配置主框架的行权重
-        main_frame.rowconfigure(6, weight=1)
+        main_frame.rowconfigure(7, weight=1)
         
         self.log_message("程序启动完成，请先选择IP配置文件")
     
@@ -330,7 +338,17 @@ class CarFileTransfer:
             
             if process.returncode == 0:
                 self.log_message(f"✓ 传输成功！文件夹 '{folder_name}' 已传输到{car_num}号车")
-                messagebox.showinfo("成功", f"文件传输完成！\n文件夹 '{folder_name}' 已传输到{car_num}号车")
+                
+                # 如果启用了自动运行update.sh脚本
+                if self.auto_run_update.get():
+                    self.log_message("开始执行 update.sh 脚本...")
+                    script_success = self.run_update_script(target_ip, folder_name, password, sshpass_available)
+                    if script_success:
+                        messagebox.showinfo("成功", f"文件传输完成！\n文件夹 '{folder_name}' 已传输到{car_num}号车\nupdate.sh 脚本执行成功")
+                    else:
+                        messagebox.showwarning("部分成功", f"文件传输完成！\n文件夹 '{folder_name}' 已传输到{car_num}号车\n但 update.sh 脚本执行失败，请查看日志")
+                else:
+                    messagebox.showinfo("成功", f"文件传输完成！\n文件夹 '{folder_name}' 已传输到{car_num}号车")
             else:
                 error_msg = stderr.strip() if stderr else "未知错误"
                 self.log_message(f"✗ 传输失败: {error_msg}")
@@ -357,6 +375,105 @@ class CarFileTransfer:
             self.is_transferring = False
             self.transfer_btn.config(state="normal")
             self.progress.stop()
+    
+    def run_update_script(self, target_ip, folder_name, password, sshpass_available):
+        """在远程服务器上运行update.sh脚本"""
+        try:
+            # 构建远程执行命令
+            # 切换到传输的文件夹目录，然后以后台方式运行update.sh脚本
+            remote_cmd = f"cd /home/gensong/{folder_name} && sudo -S ./update.sh &"
+            
+            if sshpass_available and password:
+                # 使用sshpass进行SSH连接并执行命令
+                cmd = [
+                    "sshpass", "-p", password,
+                    "ssh",
+                    "-o", "ConnectTimeout=10",
+                    "-o", "StrictHostKeyChecking=no",
+                    "-o", "UserKnownHostsFile=/dev/null",
+                    f"gensong@{target_ip}",
+                    remote_cmd
+                ]
+                self.log_message(f"执行命令: sshpass -p *** ssh gensong@{target_ip} 'cd /home/gensong/{folder_name} && sudo -S ./update.sh &'")
+            else:
+                # 使用交互式SSH连接
+                cmd = [
+                    "ssh",
+                    "-o", "ConnectTimeout=10",
+                    "-o", "StrictHostKeyChecking=no", 
+                    "-o", "UserKnownHostsFile=/dev/null",
+                    f"gensong@{target_ip}",
+                    remote_cmd
+                ]
+                self.log_message(f"执行命令: ssh gensong@{target_ip} 'cd /home/gensong/{folder_name} && sudo -S ./update.sh &'")
+            
+            # 执行SSH命令
+            if sshpass_available and password:
+                # 使用sshpass，需要为sudo命令提供密码
+                process = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=subprocess.PIPE,
+                    text=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                )
+                
+                # 为sudo命令提供密码（sudo密码也是123）
+                try:
+                    stdout, stderr = process.communicate(input=f"{password}\n", timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    self.log_message("✗ update.sh脚本执行超时")
+                    return False
+            else:
+                # 交互式执行
+                process = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=subprocess.PIPE,
+                    text=True
+                )
+                
+                # 提供SSH密码和sudo密码
+                if password:
+                    try:
+                        stdout, stderr = process.communicate(input=f"{password}\n{password}\n", timeout=30)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        self.log_message("✗ update.sh脚本执行超时")
+                        return False
+                else:
+                    try:
+                        stdout, stderr = process.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        self.log_message("✗ update.sh脚本执行超时")
+                        return False
+            
+            if process.returncode == 0:
+                self.log_message("✓ update.sh脚本执行成功")
+                if stdout.strip():
+                    self.log_message(f"脚本输出: {stdout.strip()}")
+                return True
+            else:
+                error_msg = stderr.strip() if stderr else "未知错误"
+                self.log_message(f"✗ update.sh脚本执行失败: {error_msg}")
+                
+                # 提供更友好的错误信息
+                if "No such file or directory" in error_msg:
+                    self.log_message("提示: 请确保传输的文件夹中包含update.sh文件")
+                elif "Permission denied" in error_msg:
+                    self.log_message("提示: 请检查update.sh文件是否有执行权限")
+                elif "sudo" in error_msg and "password" in error_msg:
+                    self.log_message("提示: sudo密码认证失败，请检查密码是否正确")
+                
+                return False
+                
+        except Exception as e:
+            self.log_message(f"✗ 执行update.sh脚本时发生异常: {str(e)}")
+            return False
 
 def main():
     root = tk.Tk()
